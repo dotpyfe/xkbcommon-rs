@@ -51,7 +51,43 @@ pub(super) fn check_permissions(meta: &Metadata, requested_mode: AccessFlags) ->
     actual_mode.intersects(requested_mode)
 }
 
-#[cfg(not(target_os = "linux"))]
+/// A bit unclear to me why this doesn't work an android - per gemini the above method is
+/// conflating access flag and mode bits - e.g. on an android dir permissions.mode() returned
+/// 0o40700 (or something like it) with 4 -> dir, 700 -> rwx------, but accesflags wants 0x1, 0x2,
+/// 0x4 etc....
+#[cfg(target_os = "android")]
+pub(super) fn check_permissions(meta: &Metadata, requested_mode: AccessFlags) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    use nix::sys::stat::Mode;
+
+    // Use the Unix-specifix extensions to `fs::Permissions`,
+    // since the regular permissions only have a read-only bit set.
+    //
+
+    let permissions = meta.permissions();
+    let raw_mode = permissions.mode();
+
+    // truncate: leave any unknown bits unset
+    let actual_mode = Mode::from_bits_truncate(raw_mode as _);
+
+    // 2. Translate what was requested via `AccessFlags` into POSIX permission bits
+    // We check owner/user bits since metadata checks generally map to the file's base permissions
+    let mut mapped_target = Mode::empty();
+
+    if requested_mode.contains(AccessFlags::R_OK) {
+        mapped_target.insert(Mode::S_IRUSR);
+    }
+    if requested_mode.contains(AccessFlags::W_OK) {
+        mapped_target.insert(Mode::S_IWUSR);
+    }
+    if requested_mode.contains(AccessFlags::X_OK) {
+        mapped_target.insert(Mode::S_IXUSR);
+    }
+
+    actual_mode.intersects(mapped_target)
+}
+
+#[cfg(not(any(target_os = "linux", targe_os = "android")))]
 pub(super) fn check_permissions(meta: &Metadata, requested_mode: AccessFlags) -> bool {
     todo!()
 }
